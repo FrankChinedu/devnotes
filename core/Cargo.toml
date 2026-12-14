@@ -1,0 +1,17 @@
+[package]
+name = "devnotes-core"
+version = "0.1.0"
+edition = "2021"
+description = "Per-codebase sticky notes: storage and local editor API"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "sync"] }
+dirs = "6"
+getrandom = "0.3"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }

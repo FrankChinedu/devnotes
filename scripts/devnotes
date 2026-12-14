@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# DevNotes CLI: talk to the DevNotes app from a terminal or any editor
+# that can run a command on project open (Zed tasks, JetBrains external
+# tools, Neovim autocmds, a zsh chpwd hook...).
+#
+#   devnotes open [path]     show the note for the project containing path (default: .)
+#   devnotes add "text"      add a note to the project containing the current dir
+#   devnotes ls  [path]      print open notes
+set -euo pipefail
+
+DIR="${HOME}/.devnotes"
+PORT="${DEVNOTES_PORT:-$(cat "$DIR/port" 2>/dev/null || echo 47821)}"
+TOKEN="$(cat "$DIR/token" 2>/dev/null || true)"
+[ -n "$TOKEN" ] || { echo "devnotes: app has never run (no $DIR/token)" >&2; exit 1; }
+
+json_str() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
+abspath() { (cd "${1:-.}" && pwd -P); }
+
+req() { # method route [body]
+  curl -sS --max-time 2 -X "$1" "http://127.0.0.1:${PORT}$2" \
+    -H "content-type: application/json" -H "x-devnotes-token: ${TOKEN}" \
+    ${3:+--data-binary "$3"}
+}
+
+cmd="${1:-open}"; shift || true
+case "$cmd" in
+  open)
+    req POST /open "{\"path\":$(json_str "$(abspath "${1:-.}")"),\"editor\":\"cli\"}" >/dev/null ;;
+  add)
+    [ $# -gt 0 ] || { echo 'usage: devnotes add "text"' >&2; exit 2; }
+    req POST /notes "{\"path\":$(json_str "$(abspath .)"),\"text\":$(json_str "$*")}"; echo ;;
+  ls)
+    req GET "/notes?path=$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))' "$(abspath "${1:-.}")")" |
+      python3 -c 'import json,sys
+p=json.load(sys.stdin)
+if "error" in p: sys.exit("devnotes: "+p["error"])
+print(p["name"])
+for n in p["notes"]:
+    if not n["done"]: print("  - "+n["text"]+("  ("+n["source"]+")" if n.get("source") else ""))' ;;
+  *) sed -n '2,8p' "$0"; exit 2 ;;
+esac

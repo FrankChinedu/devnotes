@@ -1,0 +1,6 @@
+target/
+node_modules/
+vscode-extension/out/
+app/src-tauri/gen/
+.DS_Store
+_to_delete/

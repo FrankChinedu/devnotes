@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DevNotes</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="note">
+    <header data-tauri-drag-region>
+      <div class="title" data-tauri-drag-region>
+        <span id="project" data-tauri-drag-region>No project</span>
+        <span id="count" class="count" data-tauri-drag-region></span>
+      </div>
+      <button id="mode" class="icon" title="">🗂</button>
+      <button id="close" class="icon" title="Hide for this project (⌘⌥N to bring back)">✕</button>
+    </header>
+
+    <form id="add">
+      <input id="input" autocomplete="off" spellcheck="false"
+             placeholder="Don't forget to… (Enter)" />
+    </form>
+
+    <ul id="list"></ul>
+    <p id="empty" class="empty">Nothing to remember here yet.</p>
+
+    <footer>
+      <span id="where" class="where"></span>
+      <button id="clear" class="link" hidden>Clear done</button>
+    </footer>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

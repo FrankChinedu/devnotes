@@ -1,0 +1,50 @@
+{
+  "name": "devnotes",
+  "displayName": "DevNotes",
+  "description": "Per-codebase sticky notes. Pops up your reminders when you open a project.",
+  "version": "0.1.0",
+  "publisher": "frankchinedu",
+  "license": "MIT",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Other"],
+  "extensionKind": ["ui"],
+  "main": "./out/extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "commands": [
+      { "command": "devnotes.addNote", "title": "DevNotes: Add note" },
+      { "command": "devnotes.addNoteAtLine", "title": "DevNotes: Add note for this line" },
+      { "command": "devnotes.listNotes", "title": "DevNotes: Show notes" },
+      { "command": "devnotes.reconnect", "title": "DevNotes: Reconnect to app" }
+    ],
+    "keybindings": [
+      { "command": "devnotes.addNote", "key": "ctrl+alt+m", "mac": "cmd+alt+m" }
+    ],
+    "menus": {
+      "editor/context": [
+        { "command": "devnotes.addNoteAtLine", "group": "9_devnotes" }
+      ]
+    },
+    "configuration": {
+      "title": "DevNotes",
+      "properties": {
+        "devnotes.port": {
+          "type": "number",
+          "default": 47821,
+          "description": "Port the DevNotes desktop app listens on."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -w -p .",
+    "package": "vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.0.0",
+    "typescript": "^5.4.0"
+  }
+}
