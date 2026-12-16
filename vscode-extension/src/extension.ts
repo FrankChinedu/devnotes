@@ -93,6 +93,13 @@ async function announce(force = false) {
   }
 }
 
+/** Tell the app this window lost focus, so it can hide the note
+ *  (if the user turned that on). Fire-and-forget. */
+function blur() {
+  if (!currentFolder()) return;
+  api("POST", "/blur").catch(() => {});
+}
+
 async function addNote(withSource: boolean) {
   const folder = currentFolder();
   if (!folder) {
@@ -165,9 +172,12 @@ export function activate(ctx: vscode.ExtensionContext) {
     vscode.commands.registerCommand("devnotes.reconnect", () => announce(true)),
     // Switching between editor windows: re-announce so the note follows you.
     vscode.window.onDidChangeWindowState((s) => {
-      if (!s.focused) return;
       clearTimeout(focusTimer);
-      focusTimer = setTimeout(() => announce(true), 250);
+      if (s.focused) {
+        focusTimer = setTimeout(() => announce(true), 250);
+      } else {
+        blur();
+      }
     }),
     // Multi-root workspaces: follow the active file's folder.
     vscode.window.onDidChangeActiveTextEditor(() => announce()),
