@@ -1,0 +1,102 @@
+name: Release
+
+# Push a tag like v0.2.0 to build the macOS app and the VS Code extension and
+# publish them as a GitHub Release. A tag with a suffix (v0.2.0-beta.1) is
+# published as a pre-release. Pull requests that touch this file, and manual
+# runs, build everything but only upload it as a workflow artifact.
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml", ".github/release-notes.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check versions match the tag
+        if: env.IS_TAG == 'true'
+        run: |
+          want="${GITHUB_REF_NAME#v}"; want="${want%%-*}"
+          bad=0
+          check() {
+            if [ "$2" != "$want" ]; then
+              echo "::error file=$1::version is $2 but the tag $GITHUB_REF_NAME needs $want"
+              bad=1
+            fi
+          }
+          check app/src-tauri/tauri.conf.json "$(jq -r .version app/src-tauri/tauri.conf.json)"
+          check vscode-extension/package.json "$(jq -r .version vscode-extension/package.json)"
+          check app/src-tauri/Cargo.toml "$(sed -n 's/^version = "\(.*\)"/\1/p' app/src-tauri/Cargo.toml)"
+          exit $bad
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Test core
+        run: cargo test -p devnotes-core
+
+      - name: Build app (universal)
+        working-directory: app
+        run: cargo tauri build --target universal-apple-darwin
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: vscode-extension/package-lock.json
+
+      - name: Build VS Code extension
+        working-directory: vscode-extension
+        run: |
+          npm ci
+          npm run compile
+          npm run package
+
+      - name: Collect files
+        run: |
+          mkdir dist
+          cp target/universal-apple-darwin/release/bundle/dmg/*.dmg dist/
+          cp vscode-extension/*.vsix dist/
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: devnotes-${{ github.ref_name }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: env.IS_TAG == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Release already exists (e.g. made by hand): refresh its files.
+            gh release upload "$TAG" dist/* --clobber
+          else
+            flags=(--title "DevNotes ${TAG#v}" --notes-file .github/release-notes.md --generate-notes)
+            [[ "$TAG" == *-* ]] && flags+=(--prerelease)
+            gh release create "$TAG" dist/* "${flags[@]}"
+          fi
