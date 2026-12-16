@@ -99,6 +99,21 @@ fn sanitize(name: &str) -> String {
     if s.is_empty() { "project".into() } else { s }
 }
 
+/// App-wide preferences, kept in `~/.devnotes/settings.json`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Settings {
+    /// Hide the note when no editor window is focused (and the note itself
+    /// isn't either), and bring it back when the editor is.
+    pub hide_when_unfocused: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { hide_when_unfocused: true }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Store {
     base: PathBuf,
@@ -225,8 +240,41 @@ impl Store {
         Ok(token)
     }
 
+    /// Read settings; a missing or unreadable file gives the defaults.
+    pub fn settings(&self) -> Settings {
+        fs::read_to_string(self.base.join("settings.json"))
+            .ok()
+            .and_then(|d| serde_json::from_str(&d).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_settings(&self, s: &Settings) -> io::Result<()> {
+        let data = serde_json::to_string_pretty(s).map_err(io::Error::other)?;
+        let path = self.base.join("settings.json");
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, data + "\n")?;
+        fs::rename(&tmp, &path)
+    }
+
     /// Record the port so plugins can find the app.
     pub fn write_port(&self, port: u16) -> io::Result<()> {
         fs::write(self.base.join("port"), port.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_default_and_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        assert!(store.settings().hide_when_unfocused);
+        store.save_settings(&Settings { hide_when_unfocused: false }).unwrap();
+        assert!(!store.settings().hide_when_unfocused);
+        // Unknown/missing fields fall back to defaults.
+        fs::write(dir.path().join("settings.json"), "{}").unwrap();
+        assert!(store.settings().hide_when_unfocused);
     }
 }

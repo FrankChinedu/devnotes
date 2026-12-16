@@ -58,6 +58,9 @@ ln -s "$PWD/scripts/devnotes" /usr/local/bin/devnotes
 - Open a project in VS Code. If it has open notes, the note pops up next to
   your editor **without taking focus**. If it doesn't, nothing appears.
 - Switch editor windows and the note switches with you.
+- Switch to another app (browser, Slack, …) and the note hides; come back to
+  your editor and it returns. Turn this off from the menu-bar icon:
+  **Hide when editor isn't focused** (saved in `~/.devnotes/settings.json`).
 - **Add**: type in the note, or in VS Code run **DevNotes: Add note**
   (`⌘⌥M`), or right-click → **Add note for this line** (saves `file:line`).
 - **Show / hide anywhere**: `⌘⌥N`, or click the menu-bar icon.

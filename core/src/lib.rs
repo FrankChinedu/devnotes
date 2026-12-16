@@ -9,7 +9,7 @@ pub mod server;
 pub mod store;
 
 pub use notebook::Notebook;
-pub use store::{Note, ProjectNotes, Store, StorageMode};
+pub use store::{Note, ProjectNotes, Settings, Store, StorageMode};
 
 /// Default port the desktop app listens on (127.0.0.1 only).
 pub const DEFAULT_PORT: u16 = 47821;

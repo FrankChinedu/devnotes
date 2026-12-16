@@ -1,20 +1,26 @@
 // Hide the console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use devnotes_core::{server, Notebook, ProjectNotes, StorageMode, Store, DEFAULT_PORT};
+use devnotes_core::{server, Notebook, ProjectNotes, Settings, StorageMode, Store, DEFAULT_PORT};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tauri::{
     image::Image,
-    menu::{Menu, MenuItem, PredefinedMenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, State, WebviewWindow,
+    AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 /// Toggle the note from anywhere. (Cmd+Shift+N is VS Code's "new window",
 /// so we stay off it.)
 const TOGGLE_SHORTCUT: &str = "CommandOrControl+Alt+N";
+
+/// How long to wait after the editor (or the note) loses focus before hiding.
+/// Long enough for the next editor window to announce itself (the plugin
+/// debounces focus by 250 ms), so switching editor windows doesn't flicker.
+const BLUR_GRACE: Duration = Duration::from_millis(600);
 
 /// What the UI renders.
 #[derive(Serialize, Clone)]
@@ -36,12 +42,17 @@ impl From<ProjectNotes> for View {
 struct Popup {
     /// Root the user dismissed; don't re-pop for it on every editor focus.
     dismissed: Option<String>,
+    /// Is an editor window in front? Set by `/open`, cleared by `/blur`.
+    editor_focused: bool,
+    /// Bumped on every focus change, so a pending hide can tell it's stale.
+    focus_gen: u64,
 }
 
 struct Ctx {
     app: AppHandle,
     nb: Arc<Notebook>,
     popup: Mutex<Popup>,
+    settings: Mutex<Settings>,
 }
 
 impl Ctx {
@@ -65,12 +76,56 @@ impl Ctx {
             let _ = w.hide();
         }
     }
+
+    /// Focus left the editor or the note. Unless it comes back to one of
+    /// them within [`BLUR_GRACE`], hide the note.
+    fn focus_lost(self: &Arc<Self>) {
+        let gen = self.popup.lock().unwrap().focus_gen;
+        if !self.settings.lock().unwrap().hide_when_unfocused {
+            return;
+        }
+        let ctx = self.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(BLUR_GRACE);
+            let p = ctx.popup.lock().unwrap();
+            if p.focus_gen != gen || p.editor_focused || !ctx.settings.lock().unwrap().hide_when_unfocused {
+                return;
+            }
+            // The user clicked into the note itself: keep it.
+            if ctx.window().is_some_and(|w| w.is_focused().unwrap_or(false)) {
+                return;
+            }
+            ctx.hide();
+        });
+    }
 }
 
-impl server::Hooks for Ctx {
+/// The API server needs `Hooks` on an owned value; `focus_lost` needs the Arc.
+struct ApiHooks(Arc<Ctx>);
+
+impl server::Hooks for ApiHooks {
+    fn project_opened(&self, pn: &ProjectNotes, editor: Option<&str>) {
+        self.0.project_opened(pn, editor)
+    }
+    fn notes_changed(&self, pn: &ProjectNotes) {
+        self.0.notes_changed(pn)
+    }
+    fn editor_blurred(&self) {
+        {
+            let mut p = self.0.popup.lock().unwrap();
+            p.editor_focused = false;
+            p.focus_gen += 1;
+        }
+        self.0.focus_lost();
+    }
+}
+
+impl Ctx {
     fn project_opened(&self, pn: &ProjectNotes, _editor: Option<&str>) {
         self.push(pn);
         let mut popup = self.popup.lock().unwrap();
+        popup.editor_focused = true;
+        popup.focus_gen += 1;
         if popup.dismissed.as_deref() == Some(pn.root.as_str()) {
             return;
         }
@@ -155,10 +210,19 @@ fn toggle_window(ctx: &Ctx) {
 
 fn build_tray(app: &AppHandle, ctx: Arc<Ctx>) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "toggle", "Show / hide note", true, Some(TOGGLE_SHORTCUT))?;
+    let auto_hide = CheckMenuItem::with_id(
+        app,
+        "auto_hide",
+        "Hide when editor isn't focused",
+        true,
+        ctx.settings.lock().unwrap().hide_when_unfocused,
+        None::<&str>,
+    )?;
     let folder = MenuItem::with_id(app, "folder", "Reveal notes folder", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit DevNotes", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&show, &folder, &sep, &quit])?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&show, &sep, &auto_hide, &folder, &sep2, &quit])?;
 
     let menu_ctx = ctx.clone();
     let click_ctx = ctx;
@@ -169,6 +233,15 @@ fn build_tray(app: &AppHandle, ctx: Arc<Ctx>) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, ev| match ev.id().as_ref() {
             "toggle" => toggle_window(&menu_ctx),
+            "auto_hide" => {
+                // The menu flips the check itself; mirror it into settings.
+                let on = auto_hide.is_checked().unwrap_or(true);
+                let mut s = menu_ctx.settings.lock().unwrap();
+                s.hide_when_unfocused = on;
+                if let Err(e) = menu_ctx.nb.store().save_settings(&s) {
+                    eprintln!("devnotes: could not save settings: {e}");
+                }
+            }
             "folder" => reveal(menu_ctx.nb.store().base()),
             "quit" => app.exit(0),
             _ => {}
@@ -195,6 +268,7 @@ fn reveal(path: &std::path::Path) {
 fn main() {
     let store = Store::default_location().expect("cannot create ~/.devnotes");
     let token = store.token().expect("cannot create ~/.devnotes/token");
+    let settings = store.settings();
     let nb = Arc::new(Notebook::new(store));
 
     tauri::Builder::default()
@@ -209,12 +283,26 @@ fn main() {
                 })
                 .build(),
         )
+        .on_window_event(|window, event| {
+            // Clicked away from the note: hide it too, unless the click
+            // went back to the editor (which then re-announces itself).
+            if let WindowEvent::Focused(false) = event {
+                let ctx = window.state::<Arc<Ctx>>();
+                ctx.popup.lock().unwrap().focus_gen += 1;
+                ctx.focus_lost();
+            }
+        })
         .setup(move |app| {
             // Menu-bar app: no Dock icon, no Cmd+Tab entry.
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
-            let ctx = Arc::new(Ctx { app: app.handle().clone(), nb: nb.clone(), popup: Mutex::new(Popup::default()) });
+            let ctx = Arc::new(Ctx {
+                app: app.handle().clone(),
+                nb: nb.clone(),
+                popup: Mutex::new(Popup::default()),
+                settings: Mutex::new(settings),
+            });
             app.manage(ctx.clone());
             build_tray(app.handle(), ctx.clone())?;
 
@@ -235,7 +323,7 @@ fn main() {
                     }
                 };
                 let _ = nb.store().write_port(port);
-                if let Err(e) = server::serve(listener, nb, ctx, token).await {
+                if let Err(e) = server::serve(listener, nb, Arc::new(ApiHooks(ctx)), token).await {
                     eprintln!("devnotes: server stopped: {e}");
                 }
             });

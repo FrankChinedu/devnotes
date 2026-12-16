@@ -8,6 +8,7 @@
 //! |--------|-----------|----------------------------------------|
 //! | GET    | /health   | –                                      |
 //! | POST   | /open     | `{ "path": "...", "editor": "vscode" }`|
+//! | POST   | /blur     | – (the editor window lost focus)       |
 //! | GET    | /notes    | `?path=...`                            |
 //! | POST   | /notes    | `{ "path": "...", "text": "...", "source": "file:line" }` |
 
@@ -31,6 +32,9 @@ pub trait Hooks: Send + Sync + 'static {
     fn project_opened(&self, notes: &ProjectNotes, editor: Option<&str>);
     /// Notes for a project changed through the API.
     fn notes_changed(&self, notes: &ProjectNotes);
+    /// An editor window lost focus (the user switched to another app or
+    /// another editor window; a following `/open` means the latter).
+    fn editor_blurred(&self) {}
 }
 
 #[derive(Clone)]
@@ -121,6 +125,11 @@ async fn open(State(st): State<AppState>, Json(req): Json<OpenReq>) -> Result<Js
     Ok(Json(Summary::from(&pn.0)))
 }
 
+async fn blur(State(st): State<AppState>) -> StatusCode {
+    st.hooks.editor_blurred();
+    StatusCode::NO_CONTENT
+}
+
 async fn list(State(st): State<AppState>, Query(q): Query<PathQuery>) -> Result<Json<ProjectNotes>, ApiError> {
     Ok(Json(st.nb.store().load(&q.path)?))
 }
@@ -138,6 +147,7 @@ pub fn router(nb: Arc<Notebook>, hooks: Arc<dyn Hooks>, token: String) -> Router
     let st = AppState { nb, hooks, token: Arc::new(token) };
     let protected = Router::new()
         .route("/open", post(open))
+        .route("/blur", post(blur))
         .route("/notes", get(list).post(add))
         .route_layer(middleware::from_fn_with_state(st.clone(), auth));
     Router::new().route("/health", get(health)).merge(protected).with_state(st)
@@ -167,6 +177,9 @@ mod tests {
         }
         fn notes_changed(&self, n: &ProjectNotes) {
             self.0.lock().unwrap().push(format!("changed:{}", n.notes.len()));
+        }
+        fn editor_blurred(&self) {
+            self.0.lock().unwrap().push("blur".into());
         }
     }
 
@@ -221,8 +234,13 @@ mod tests {
         let r = raw(port, post("/notes", Some(&token), r#"{"text":"   "}"#)).await;
         assert!(r.starts_with("HTTP/1.1 400"), "{r}");
 
+        let r = raw(port, post("/blur", None, "")).await;
+        assert!(r.starts_with("HTTP/1.1 401"), "{r}");
+        let r = raw(port, post("/blur", Some(&token), "")).await;
+        assert!(r.starts_with("HTTP/1.1 204"), "{r}");
+
         let log = rec.0.lock().unwrap().clone();
         let name = repo.path().file_name().unwrap().to_string_lossy();
-        assert_eq!(log, vec![format!("open:{name}:vscode"), "changed:1".to_string()]);
+        assert_eq!(log, vec![format!("open:{name}:vscode"), "changed:1".to_string(), "blur".to_string()]);
     }
 }
