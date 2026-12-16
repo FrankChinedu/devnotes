@@ -4,3 +4,4 @@ vscode-extension/out/
 app/src-tauri/gen/
 .DS_Store
 _to_delete/
+.devnotes.json

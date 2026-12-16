@@ -1,0 +1,26 @@
+name: Feedback / bug report
+description: Tell us what worked, what didn't, or what you'd change.
+labels: ["feedback"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead? Screenshots help.
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      placeholder: e.g. 15.2 (Apple menu → About This Mac)
+  - type: dropdown
+    id: editor
+    attributes:
+      label: Editor
+      options: [VS Code, Cursor, Windsurf, Other]
+  - type: textarea
+    id: thoughts
+    attributes:
+      label: Anything else?
+      description: Was anything annoying? Would you keep using it? What's missing?
