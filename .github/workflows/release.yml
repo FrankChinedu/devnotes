@@ -82,7 +82,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: devnotes-${{ github.ref_name }}
+          name: devnotes-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
           path: dist/*
           if-no-files-found: error
 
